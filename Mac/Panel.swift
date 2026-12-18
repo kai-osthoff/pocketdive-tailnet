@@ -199,6 +199,10 @@ struct Panel: View {
   }
 
   @ViewBuilder private var preferences: some View {
+    #if APP_VPN
+    AppVPNControl()
+    Divider()
+    #endif
     heading("Settings", "gearshape")
     setting("Open at login", "Start Pocketdive when you sign in to this Mac.",
       Binding(get: { m.login }, set: { m.setLogin($0) }))

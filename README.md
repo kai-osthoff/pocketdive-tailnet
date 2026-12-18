@@ -1,5 +1,7 @@
 # Pocketdive – Tailnet Edition für das iPhone
 
+[Optionales App-VPN für ChatGPT und Codex](AppVPN/README.md) · Separater, signierter macOS-Build. Der Schalter ist im Standardbuild ausgeblendet. Die Abnahme auf einem echten Mac steht aus.
+
 Entwicklungsstand auf Basis von [Samraaj/Pocketdive](https://github.com/Samraaj/Pocketdive), Commit `8ed41e5`. Der native iPhone-Client zeigt den Hauptbildschirm des Mac. Auf Wunsch sendet er Sprache und Bilder der Rückkamera. Die Freigabe erfordert bei jeder Verbindung eine Bestätigung am Mac. **Der Praxistest mit Apple-Geräten steht aus.** Vorher nur mit unkritischen Inhalten testen.
 
 ## Installation

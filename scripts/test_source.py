@@ -18,6 +18,8 @@ class SourceTests(unittest.TestCase):
             "Web/.vercel/project.json",
             "App.xcodeproj/xcuserdata/user",
             "driver.PKG",
+            "NordVPN.conf",
+            "tunnel.wg",
             "Pocketdive.app/Info.plist",
             "Host/host",
             "dist/output",
@@ -33,6 +35,8 @@ class SourceTests(unittest.TestCase):
 
     def test_synthetic_secrets_never_appear_in_errors(self):
         token = b"z" * 43
+        with self.assertRaises(ValueError):
+            source.check_entry("any.txt", 0o100644, b"PrivateKey = " + token + b"=")
         for prefix in (
             b"#pocket=",
             b"#join=",
