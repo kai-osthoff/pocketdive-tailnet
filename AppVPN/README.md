@@ -4,14 +4,16 @@ Experimenteller Build für Apple Silicon ab macOS 14. Der normale Build bleibt u
 
 ## 1. Mac vorbereiten
 
-Im Projektordner ausführen. Die erste Prüfung ändert keine Netzwerk- oder Signiereinstellungen. Sie erwartet beide Apps in Programme. Ohne gesetzte Profilpfade überspringt sie die Prüfung der Provisioning-Profile.
+Im Projektordner ausführen. Die erste Prüfung ändert keine Netzwerk- oder Signiereinstellungen. Eine gültig signierte App genügt. Auch eine ChatGPT.app mit der Bundle-ID com.openai.codex wird erkannt. Ohne gesetzte Profilpfade überspringt sie die Prüfung der Provisioning-Profile.
 
 ```bash
+export GOTOOLCHAIN=auto
+(cd AppVPN/Engine && go version)
 bash AppVPN/check-mac.sh
 bash AppVPN/verify-apple.sh
 ```
 
-Der zweite Befehl lädt Go-Abhängigkeiten, testet mit lokalen WireGuard-Testgeräten und baut beide Varianten der Mac-App, die Erweiterung und die iPhone-App ohne Provisionierung. Die temporären Build-Dateien werden nach dem Test entfernt. Er aktiviert kein VPN. Für den Build werden Xcode, Go ab 1.26.12 und Python 3 benötigt. Bei einem Fehler nur die Statuszeilen und bereinigte Fehlermeldungen teilen. Keine Konfigurationsdateien, Schlüssel, QR-Codes oder Profile posten.
+Bei einer älteren Go-Version ab Go 1.21 lädt Go bei Bedarf die im Modul angegebene Toolchain in seinen Cache. Die Einstellung gilt nur für diese Shell. Der letzte Befehl lädt Go-Abhängigkeiten, testet mit lokalen WireGuard-Testgeräten und baut beide Varianten der Mac-App, die Erweiterung und die iPhone-App ohne Provisionierung. Die temporären Build-Dateien werden nach dem Test entfernt. Er aktiviert kein VPN. Für den Build werden Xcode, Go ab 1.26.12 und Python 3 benötigt. Bei einem Fehler nur die Statuszeilen und bereinigte Fehlermeldungen teilen. Keine Konfigurationsdateien, Schlüssel, QR-Codes oder Profile posten.
 
 ## 2. Signierung für die Installation
 
