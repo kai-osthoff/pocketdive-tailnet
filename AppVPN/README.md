@@ -8,10 +8,10 @@ Im Projektordner ausführen. Die erste Prüfung ändert keine Netzwerk- oder Sig
 
 ```bash
 bash AppVPN/check-mac.sh
-bash AppVPN/compile.sh "$(mktemp -d)"
+bash AppVPN/verify-apple.sh
 ```
 
-Der zweite Befehl lädt Go-Abhängigkeiten, testet mit lokalen WireGuard-Testgeräten, baut die Erweiterung ohne Provisionierung und prüft den Swift-Code der Menü-App. Er aktiviert kein VPN. Für den Build werden Xcode, Go ab 1.26.12 und Python 3 benötigt. Bei einem Fehler nur die Statuszeilen und bereinigte Fehlermeldungen teilen. Keine Konfigurationsdateien, Schlüssel, QR-Codes oder Profile posten.
+Der zweite Befehl lädt Go-Abhängigkeiten, testet mit lokalen WireGuard-Testgeräten und baut beide Varianten der Mac-App, die Erweiterung und die iPhone-App ohne Provisionierung. Die temporären Build-Dateien werden nach dem Test entfernt. Er aktiviert kein VPN. Für den Build werden Xcode, Go ab 1.26.12 und Python 3 benötigt. Bei einem Fehler nur die Statuszeilen und bereinigte Fehlermeldungen teilen. Keine Konfigurationsdateien, Schlüssel, QR-Codes oder Profile posten.
 
 ## 2. Signierung für die Installation
 
