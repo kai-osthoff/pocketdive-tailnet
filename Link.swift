@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import AVFoundation
+import CoreImage
 import CryptoKit
+import Darwin
 import Network
 import SwiftUI
 import VisionKit
@@ -8,6 +10,37 @@ import VisionKit
 struct Peer: Codable, Identifiable, Equatable {
   var name: String, ip: String, os: String, pin: Data, secret: String
   var id: Data { pin }
+  static func tailIP(_ ip: String) -> Bool {
+    guard let address = IPv4Address(ip) else { return false }
+    let parts = Array(address.rawValue)
+    return parts[0] == 100 && (64...127).contains(parts[1])
+      && ip == parts.map { String($0) }.joined(separator: ".")
+  }
+  // Avoid even a TLS attempt over a carrier CGNAT route when the VPN is down.
+  // The host independently verifies Tailscale state and the actual device.
+  static func localTunnel() -> String? {
+    var first: UnsafeMutablePointer<ifaddrs>?
+    guard getifaddrs(&first) == 0, let head = first else { return nil }
+    defer { freeifaddrs(head) }
+    var match: String?
+    var cursor = first
+    while let node = cursor {
+      let item = node.pointee
+      cursor = item.ifa_next
+      guard item.ifa_flags & UInt32(IFF_UP) != 0, let addr = item.ifa_addr,
+        addr.pointee.sa_family == AF_INET else { continue }
+      let name = String(cString: item.ifa_name)
+      guard name.hasPrefix("utun") else { continue }
+      var buffer = [CChar](repeating: 0, count: 64)
+      guard getnameinfo(addr, socklen_t(addr.pointee.sa_len), &buffer, 64, nil, 0, NI_NUMERICHOST) == 0
+      else { continue }
+      let ip = String(cString: buffer)
+      guard tailIP(ip) else { continue }
+      guard match == nil else { return nil }
+      match = name + "/" + ip
+    }
+    return match
+  }
   init?(_ invitation: String) {
     let a = invitation.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: ":")
     func decode(_ s: String) -> Data? {
@@ -15,8 +48,12 @@ struct Peer: Codable, Identifiable, Equatable {
         base64Encoded: s.replacingOccurrences(of: "-", with: "+").replacingOccurrences(
           of: "_", with: "/") + String(repeating: "=", count: (4 - s.count % 4) % 4))
     }
-    guard a.count == 6, a[0] == "R1", IPv4Address(a[1]) != nil,
-      ["darwin", "windows"].contains(a[2]),
+    guard a.count == 6 else { return nil }
+    var allowed = a[0] == "TN1" && Peer.tailIP(a[1]) && a[2] == "darwin"
+    #if targetEnvironment(simulator)
+      allowed = allowed || (a[0] == "R1" && a[1] == "127.0.0.1")
+    #endif
+    guard allowed,
       let label = decode(a[3]), let name = String(data: label, encoding: .utf8), !name.isEmpty,
       let p = decode(a[4]), p.count == 32, decode(a[5])?.count == 32, a[5].count == 43
     else { return nil }
@@ -29,7 +66,7 @@ struct Peer: Codable, Identifiable, Equatable {
 }
 enum Vault {
   static let query: [String: Any] = [
-    kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "local.pocketdive.peers",
+    kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "local.pocketdive.tailnet.peers",
     kSecAttrAccount as String: "devices",
   ]
   static func read() throws -> [Peer] {
@@ -128,6 +165,10 @@ final class Voice {
   @Published var image: UIImage?
   @Published var alert = ""
   @Published var speaking = false
+  @Published var digits = ""
+  @Published var cameraOn = false
+  private var camera: CameraFeed?
+  private var requestingCamera = false
   private var task: URLSessionWebSocketTask?
   private var session: URLSession?
   private var voice: Voice?
@@ -144,13 +185,23 @@ final class Voice {
   }
   func add(_ text: String) {
     guard let p = Peer(text) else {
-      alert = "Invalid invitation. Scan the host QR or paste the entire R1 code."
+      alert = "Invalid invitation. Scan the host QR or paste the entire TN1 code."
       return
     }
     save(list.filter { $0.id != p.id } + [p])
   }
   func connect(_ p: Peer) {
     close()
+    #if targetEnvironment(simulator)
+      guard Peer.tailIP(p.ip) || p.ip == "127.0.0.1" else { return }
+    #else
+      guard Peer.tailIP(p.ip) else { return }
+    #endif
+    let tunnel = Peer.localTunnel()
+    guard p.ip == "127.0.0.1" || tunnel != nil else {
+      alert = "Connect Tailscale before opening a session."
+      return
+    }
     selected = p
     last = Date()
     let config = URLSessionConfiguration.ephemeral
@@ -163,11 +214,17 @@ final class Voice {
     let t = s.webSocketTask(with: req)
     task = t
     t.resume()
-    send(.frame)
+    var approved = p.ip == "127.0.0.1"
+    if approved { send(.frame) }
     timeout = Task {
       while task === t {
         try? await Task.sleep(for: .seconds(1))
-        if task === t && Date().timeIntervalSince(last) > 10 {
+        if task === t && tunnel != Peer.localTunnel() {
+          close()
+          alert = "VPN connection changed. Reconnect Tailscale and pair again."
+          return
+        }
+        if task === t && Date().timeIntervalSince(last) > (digits.isEmpty ? 10 : 65) {
           close()
           alert = "Connection timed out. Check your network and host."
         }
@@ -180,11 +237,25 @@ final class Voice {
           guard task === t else { return }
           switch packet {
           case .data(let data):
-            guard let img = UIImage(data: data) else { throw URLError(.cannotDecodeContentData) }
+            guard approved, let img = UIImage(data: data) else { throw URLError(.cannotDecodeContentData) }
             image = img
             last = Date()
             send(.frame)
           case .string(let message):
+            if !approved {
+              if digits.isEmpty,
+                let prompt = try? JSONDecoder().decode([String:String].self, from: Data(message.utf8)),
+                prompt["type"] == "verify", let code = prompt["code"],
+                code.utf8.count == 6, code.utf8.allSatisfy({ (48...57).contains($0) }) {
+                digits = code
+              } else if !digits.isEmpty && message == "approved" {
+                digits = ""
+                approved = true
+                send(.frame)
+              } else { throw URLError(.badServerResponse) }
+              last = Date()
+              continue
+            }
             if message.hasPrefix("Audio") { mute() }
             if message.hasPrefix("Screen") { close() }
             alert = message
@@ -207,7 +278,37 @@ final class Voice {
     guard let d = try? JSONSerialization.data(withJSONObject: obj) else { return }
     t.send(.string(String(decoding: d, as: UTF8.self))) { _ in }
   }
+  func toggleCamera() async {
+    if cameraOn { stopCamera(); return }
+    guard !requestingCamera, image != nil, let t = task else { return }
+    requestingCamera = true
+    defer { requestingCamera = false }
+    let allowed = await AVCaptureDevice.requestAccess(for: .video)
+    guard task === t, UIApplication.shared.applicationState == .active else { return }
+    guard allowed else { alert = "Allow camera access in Settings."; return }
+    let feed = CameraFeed()
+    camera = feed
+    cameraOn = true
+    feed.start { [weak self, weak feed] jpeg in
+      guard let self, let feed, self.camera === feed, self.task === t else { return }
+      guard let jpeg else {
+        self.stopCamera()
+        self.alert = "Camera unavailable."
+        return
+      }
+      t.send(.string("camera:" + jpeg.base64EncodedString())) { _ in feed.sent() }
+    }
+  }
+  func stopCamera() {
+    guard let feed = camera else { return }
+    camera = nil
+    cameraOn = false
+    feed.stop()
+    task?.send(.string("camera:-")) { _ in }
+  }
   func close() {
+    digits = ""
+    stopCamera()
     mute()
     timeout?.cancel()
     timeout = nil
@@ -261,7 +362,7 @@ struct Scan: UIViewControllerRepresentable {
       allItems: [RecognizedItem]
     ) {
       for item in addedItems {
-        if !consumed, case .barcode(let b) = item, let s = b.payloadStringValue, s.hasPrefix("R1:")
+        if !consumed, case .barcode(let b) = item, let s = b.payloadStringValue, Peer(s) != nil
         {
           consumed = true
           dataScanner.stopScanning()
@@ -279,4 +380,53 @@ struct Scan: UIViewControllerRepresentable {
     return v
   }
   func updateUIViewController(_ v: DataScannerViewController, context: Context) {}
+}
+
+// Capture and encode on one serial queue. Only the main actor owns the socket.
+private final class CameraFeed: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unchecked Sendable {
+  private let queue = DispatchQueue(label: "pocketdive.tailnet.camera")
+  private let session = AVCaptureSession()
+  private let context = CIContext()
+  private var deliver: (@MainActor @Sendable (Data?) -> Void)?
+  private var pending = false
+  private var next = 0.0
+
+  func start(_ output: @escaping @MainActor @Sendable (Data?) -> Void) {
+    queue.async { [self] in
+      let video = AVCaptureVideoDataOutput()
+      video.alwaysDiscardsLateVideoFrames = true
+      session.sessionPreset = .vga640x480
+      guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back),
+        let input = try? AVCaptureDeviceInput(device: device), session.canAddInput(input)
+      else { Task { @MainActor in output(nil) }; return }
+      session.addInput(input)
+      guard session.canAddOutput(video) else { Task { @MainActor in output(nil) }; return }
+      session.addOutput(video)
+      session.automaticallyConfiguresApplicationAudioSession = false
+      video.setSampleBufferDelegate(self, queue: queue)
+      deliver = output
+      session.startRunning()
+      if !session.isRunning { Task { @MainActor in output(nil) } }
+    }
+  }
+  func sent() { queue.async { self.pending = false } }
+  func stop() {
+    queue.async {
+      self.deliver = nil
+      self.session.stopRunning()
+    }
+  }
+  func captureOutput(_ output: AVCaptureOutput, didOutput sample: CMSampleBuffer,
+    from connection: AVCaptureConnection) {
+    let now = ProcessInfo.processInfo.systemUptime
+    guard let deliver, !pending, now >= next,
+      let pixel = CMSampleBufferGetImageBuffer(sample) else { return }
+    next = now + 0.2
+    let image = CIImage(cvPixelBuffer: pixel).oriented(.right)
+    guard let cg = context.createCGImage(image, from: image.extent),
+      let data = UIImage(cgImage: cg).jpegData(compressionQuality: 0.6),
+      data.count <= 360 * 1024 else { return }
+    pending = true
+    Task { @MainActor in deliver(data) }
+  }
 }

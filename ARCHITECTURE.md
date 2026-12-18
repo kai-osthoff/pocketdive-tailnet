@@ -1,3 +1,5 @@
+> **Tailnet Edition** — This document describes the upstream project. Use [README.md](README.md) for this edition’s installation, security boundaries and tests.
+
 # How Pocketdive connects
 
 ## Why the original worked best on the same Wi-Fi

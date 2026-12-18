@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -21,11 +22,11 @@ import (
 	"image"
 	"image/color"
 	"image/jpeg"
-	"io"
 	"log"
 	"math/big"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"runtime"
 	"strings"
@@ -35,7 +36,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/gorilla/websocket"
-	qr "github.com/skip2/go-qrcode"
+
 	"github.com/zalando/go-keyring"
 )
 
@@ -49,9 +50,11 @@ type Event struct {
 	Text string
 }
 type Host struct {
-	token string
-	demo  bool
-	busy  atomic.Bool
+	token     string
+	demo      bool
+	busy      atomic.Bool
+	approvals <-chan string
+	viewOnly  bool
 }
 
 var panel bool
@@ -70,7 +73,7 @@ func check(err error) {
 	}
 }
 func identity(demo, reset bool) Identity {
-	const service = "local.pocketdive.host"
+	const service = "local.pocketdive.tailnet.host"
 	var id Identity
 	if !demo && !reset {
 		s, e := keyring.Get(service, "identity")
@@ -102,75 +105,73 @@ func identity(demo, reset bool) Identity {
 }
 func main() {
 	address := flag.String("ip", "", "Private IPv4 address of this computer")
-	pair := flag.Bool("pair", false, "Show the private pairing QR code")
+	phone := flag.String("phone", "", "Approved Tailscale iPhone IPv4")
 	reset := flag.Bool("reset", false, "Replace identity and revoke all phones")
 	demo := flag.Bool("demo", false, "Loopback simulator with synthetic frames and no desktop permissions")
 	flag.BoolVar(&panel, "panel", false, "Private menu bar pipe")
 	webVoice := flag.Bool("web-voice", false, "A single approved browser audio session on loopback")
-	syncVoice := flag.Bool("sync-voice", false, "Confirm Skydive microphone state through the Mac app")
 	viewOnly := flag.Bool("no-voice", false, "Allow screens and camera only")
-	pocket := flag.Bool("pocket", false, "One-time menu bar QR for Safari")
-	local := flag.Bool("local-pair", false, "Use the localhost signaling endpoint in demo mode only")
-	displays := flag.String("displays", "0", "Approved display IDs from the Mac menu")
 	flag.Parse()
-	if *pocket {
-		if runPocket(*demo, *local, *displays, *viewOnly, *syncVoice) != nil {
-			emit("error", "pair")
-		}
-		return
-	}
 	if *webVoice {
-		check(runWebVoice(*demo))
+		if !*demo || !panel {
+			log.Fatal("Browser mode disabled")
+		}
+		check(runWebVoice(true))
 		return
 	}
+	var approvals chan string
 	if panel {
-		// The app owns this helper. Exit if its control pipe disappears.
-		go func() { io.Copy(io.Discard, os.Stdin); os.Exit(0) }()
+		approvals = make(chan string)
+		ctx, cancel, _ := watchPanel(os.Stdin, &pocketVoice{}, approvals)
+		defer cancel()
+		go func() { <-ctx.Done(); os.Exit(0) }()
 	}
+	var raw net.Listener
+	var err error
 	if *demo {
 		*address = "127.0.0.1"
-	}
-	ip := net.ParseIP(*address)
-	_, vpn, _ := net.ParseCIDR("100.64.0.0/10")
-	if ip.To4() == nil || !(*demo || ip.IsPrivate() || vpn.Contains(ip)) {
-		fmt.Println("Specify -ip and a private address assigned to this machine. Available addresses:")
-		addrs, _ := net.InterfaceAddrs()
-		for _, a := range addrs {
-			p, _, _ := net.ParseCIDR(a.String())
-			if p.To4() != nil && (p.IsPrivate() || vpn.Contains(p)) {
-				fmt.Println(p)
-			}
+		raw, err = net.Listen("tcp4", "127.0.0.1:49721")
+	} else {
+		if !panel {
+			log.Fatal("Start sharing from the Mac app")
 		}
-		return
+		mac, e := netip.ParseAddr(*address)
+		check(e)
+		peer, e := netip.ParseAddr(*phone)
+		check(e)
+		link, e := status(mac, peer)
+		check(e)
+		raw, err = listenTunnel(net.JoinHostPort(mac.String(), "49721"), link.index)
+		check(err)
+		raw = phoneListener{raw, peer}
+		// Terminate the entire helper, including any hijacked WebSocket.
+		go func() { check(link.watch(status, time.NewTicker(2*time.Second).C)) }()
 	}
+	check(err)
 	id := identity(*demo, *reset)
 	key, e := x509.ParseECPrivateKey(id.Key)
 	check(e)
-	addr := net.JoinHostPort(ip.String(), "49721")
-	ln, e := tls.Listen("tcp4", addr, &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{{Certificate: [][]byte{id.Cert}, PrivateKey: key}}})
-	check(e)
+	ln := tls.NewListener(raw, &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{{Certificate: [][]byte{id.Cert}, PrivateKey: key}}})
 	name, _ := os.Hostname()
 	name = strings.TrimSuffix(name, ".local")
 	if *demo {
 		name = "Test Mac"
 	}
-	if *pair || *demo || panel {
-		sum := sha256.Sum256(id.Cert)
-		invite := strings.Join([]string{"R1", ip.String(), runtime.GOOS, b64.EncodeToString([]byte(name)), b64.EncodeToString(sum[:]), id.Token}, ":")
-		if !*demo && !panel {
-			q, e := qr.New(invite, qr.Medium)
-			check(e)
-			fmt.Print(q.ToSmallString(true))
-			fmt.Println("Private invitation. Anyone with this code can view the display and send voice until reset.")
-		}
-		if panel {
-			emit("ready", invite)
-		} else {
-			fmt.Println(invite)
-		}
+	sum := sha256.Sum256(id.Cert)
+	version := "TN1"
+	if *demo {
+		version = "R1"
 	}
-	log.Println("Pocketdive on", addr, "· Ctrl+C to stop")
-	srv := http.Server{Handler: &Host{token: id.Token, demo: *demo}, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 10 * time.Second, MaxHeaderBytes: 8192}
+	invite := strings.Join([]string{version, *address, runtime.GOOS, b64.EncodeToString([]byte(name)), b64.EncodeToString(sum[:]), id.Token}, ":")
+	if panel {
+		emit("ready", invite)
+	} else {
+		fmt.Println(invite)
+	}
+	if *demo {
+		approvals = nil
+	}
+	srv := http.Server{Handler: &Host{token: id.Token, demo: *demo, approvals: approvals, viewOnly: *viewOnly}, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 10 * time.Second, MaxHeaderBytes: 8192}
 	check(srv.Serve(ln))
 }
 func (h *Host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -189,6 +190,21 @@ func (h *Host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer c.Close()
+	if !h.demo || h.approvals != nil {
+		if h.approvals == nil {
+			return
+		}
+		c.SetWriteDeadline(time.Now().Add(3 * time.Second))
+		sendCode := func(s string) error { return c.WriteMessage(websocket.TextMessage, []byte(s)) }
+		if verifyPhone(context.Background(), sendCode, h.approvals, nil, nil) != nil {
+			emit("denied", "phone")
+			return
+		}
+		c.SetWriteDeadline(time.Now().Add(3 * time.Second))
+		if sendCode("approved") != nil {
+			return
+		}
+	}
 	if panel {
 		addr, _, _ := net.SplitHostPort(r.RemoteAddr)
 		emit("session", addr)
@@ -208,7 +224,7 @@ func (h *Host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !h.demo {
 		defer stopAudio()
 	}
-	c.SetReadLimit(8192)
+	c.SetReadLimit(500 * 1024)
 	var writes sync.Mutex
 	send := func(t int, data []byte) error {
 		writes.Lock()
@@ -275,6 +291,9 @@ func (h *Host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if k == websocket.BinaryMessage {
+			if len(data) > 8192 {
+				return
+			}
 			if !speaking {
 				continue
 			}
@@ -292,6 +311,17 @@ func (h *Host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				emit("peak", audioPeak(data))
 			}
 			continue
+		}
+		if k == websocket.TextMessage && bytes.HasPrefix(data, []byte("camera:")) {
+			photo, ok := cameraMessage(string(data[7:]))
+			if !ok {
+				return
+			}
+			emit("photo", photo)
+			continue
+		}
+		if len(data) > 8192 {
+			return
 		}
 		var v Event
 		if json.Unmarshal(data, &v) != nil || !valid(v) {
@@ -312,6 +342,10 @@ func (h *Host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			default:
 			}
 		case "mic":
+			if h.viewOnly {
+				fail("Audio disabled on Mac")
+				continue
+			}
 			speaking = true
 			emit("voice", 1)
 		case "mute":
@@ -351,4 +385,23 @@ func fake(x, y float64) []byte {
 	var b bytes.Buffer
 	jpeg.Encode(&b, im, nil)
 	return b.Bytes()
+}
+
+// Camera messages are separate from binary PCM and the input allowlist.
+func cameraMessage(encoded string) (string, bool) {
+	if encoded == "-" {
+		return "-", true
+	}
+	b, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil || len(b) > 360*1024 {
+		return "", false
+	}
+	cfg, err := jpeg.DecodeConfig(bytes.NewReader(b))
+	if err != nil || cfg.Width > 1280 || cfg.Height > 1280 || cfg.Width*cfg.Height > 1280*720 {
+		return "", false
+	}
+	if _, err = jpeg.Decode(bytes.NewReader(b)); err != nil {
+		return "", false
+	}
+	return base64.StdEncoding.EncodeToString(b), true
 }

@@ -38,7 +38,7 @@ struct Panel: View {
         LinearGradient(colors: [ink.opacity(0.54), .clear], startPoint: .leading, endPoint: .trailing)
         VStack(alignment: .leading, spacing: 4) {
           Text("Pocketdive").font(.system(size: 25, weight: .bold, design: .rounded))
-          Text("Skydive in your pocket.").font(.callout.weight(.medium))
+          Text("Tailnet Edition").font(.callout.weight(.medium))
         }.padding(19)
       }.frame(width: 358, height: 150).clipped()
 
@@ -47,7 +47,9 @@ struct Panel: View {
           advancedSettings
         } else if settings {
           preferences
-        } else if m.running || m.privateMode {
+        } else if m.verifyingPhone {
+          verification
+        } else if m.running || (m.readyForQR && !m.testMode) {
           privateViewer
         } else if m.browser || m.connected {
           live
@@ -55,14 +57,10 @@ struct Panel: View {
           Text("Session closed").font(.title3.bold())
           if !m.notice.isEmpty { detail(m.notice) }
           action("New pairing code", "arrow.clockwise") { m.opened() }
-        } else if m.verifyingPhone {
-          verification
-        } else if m.pocket {
-          pairing
         } else {
           setup
         }
-        if !settings && !m.ended && !m.notice.isEmpty && (m.connected || m.running) {
+        if !settings && !m.ended && !m.notice.isEmpty {
           Text(m.notice).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
         }
         Divider()
@@ -70,7 +68,7 @@ struct Panel: View {
           Button {
             if advanced { advanced = false; return }
             m.cancelPermissionWait()
-            if !settings && m.pocket && !m.connected { m.stop() }
+            if !settings && (m.running || m.pocket) && !m.connected { m.stop() }
             settings.toggle()
             if !settings { m.opened() }
           } label: {
@@ -96,7 +94,7 @@ struct Panel: View {
       action("Open ChatGPT", "arrow.up.right") { m.openSkydiveSetup() }
     } else if !m.screenOK {
       heading("Show your Mac on your phone", "display")
-      detail("Allow Screen Recording to see all your displays.")
+      detail("Allow Screen Recording to see the main display.")
       action("Allow screen access", "display") { m.permissions(false, fromSetup: true) }
     } else if m.needsRestart {
       heading("Restart to enable voice", "arrow.clockwise")
@@ -156,29 +154,13 @@ struct Panel: View {
           let cleaned = String(digits.filter { $0.isASCII && $0.isNumber }.prefix(6))
           if digits != cleaned { m.phoneDigits = cleaned }
         }
-      detail(m.viewOnly ? "This phone can see all displays and show its camera on your Mac." :
-        "This phone can see all displays, show its camera and give Skydive voice commands.")
+      detail(m.viewOnly ? "This phone can see the main display and show its camera on your Mac." :
+        "This phone can see the main display, show its camera and give Skydive voice commands.")
       action("Connect my phone", "checkmark.shield") { m.approvePhone() }
         .disabled(!m.canApprove).opacity(m.canApprove ? 1 : 0.5)
       Button("Decline") { m.stop(); m.ended = true }
         .buttonStyle(.plain).foregroundStyle(blue).frame(maxWidth: .infinity)
     }
-  }
-
-  private var pairing: some View {
-    VStack(spacing: 11) {
-      Text(m.pairing ? "Connecting…" : "Scan with your iPhone camera").font(.system(size: 18, weight: .semibold))
-      if let qr = m.qr {
-        code(qr)
-        detail("Tap the link in Camera. You’ll enter the six digits from your phone here. Keep this code private.")
-        Button { m.startPocket() } label: {
-          Label("New code", systemImage: "arrow.clockwise")
-        }.buttonStyle(.plain).foregroundStyle(blue)
-      } else {
-        ProgressView().frame(height: 74)
-        detail(m.pairing ? "Keep this menu open until your screen appears." : "Creating a private connection…")
-      }
-    }.multilineTextAlignment(.center).frame(maxWidth: .infinity)
   }
 
   private var live: some View {
@@ -265,17 +247,11 @@ struct Panel: View {
       Button("Open Skydive  ⌃Space") { m.shortcut(false) }
       Button("Toggle voice  ⌃⌥Space") { m.shortcut(true) }
     }
-    if !m.browser && !m.connected && !m.running {
-      Divider()
-      Text("Other ways to connect").font(.headline)
-      Button("Pair from a browser on this Mac") { m.openPocketdive() }
-      Button("Use the private iPhone app") { m.privateSharing(true); settings = false; advanced = false }
-    }
   }
 
   @ViewBuilder private var privateViewer: some View {
     HStack {
-      Text("Private iPhone app").font(.headline)
+      Text("Tailscale").font(.headline)
       Spacer()
       Text(m.status).foregroundStyle(.secondary)
       Toggle("Sharing", isOn: Binding(get: { m.running }, set: { m.share($0) })).labelsHidden()
@@ -287,12 +263,19 @@ struct Panel: View {
     } else {
       Text(m.peer).lineLimit(1)
       detail(m.address + "  " + m.delay)
-      detail("Use the same Wi-Fi or a VPN that reaches this Mac.")
+      detail("Only your selected iPhone can connect over Tailscale.")
       meter
       if m.running {
-        action("Pair iPhone app", "qrcode") { pair = true }.disabled(m.qr == nil)
+        if m.connected {
+          if m.cameraOn { Label("Camera active", systemImage: "video.fill") }
+          action("End session", "power") { m.stop() }
+        } else {
+          action("Pair iPhone app", "qrcode") { pair = true }.disabled(m.qr == nil)
+        }
       } else {
-        action("Back to browser pairing", "qrcode.viewfinder") { m.privateSharing(false) }
+        TextField("iPhone Tailscale IPv4 (100.x.y.z)", text: $m.phoneIP)
+          .textFieldStyle(.roundedBorder)
+        detail("Check this address in Tailscale on your phone, then turn on Sharing.")
       }
     }
   }

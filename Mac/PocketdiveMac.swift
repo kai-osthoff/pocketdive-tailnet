@@ -5,8 +5,6 @@ import Darwin
 import ServiceManagement
 import SwiftUI
 
-let pocketdiveSite = URL(string: "https://pocketdive.ai")!
-
 func privateAddress() -> String? {
   var first: UnsafeMutablePointer<ifaddrs>?
   guard getifaddrs(&first) == 0, let head = first else { return nil }
@@ -25,15 +23,13 @@ func privateAddress() -> String? {
     let ip = String(cString: buffer)
     let octets = ip.split(separator: ".").compactMap { Int($0) }
     guard octets.count == 4 else { continue }
-    if octets[0] == 10 || ip.hasPrefix("192.168.")
-      || (octets[0] == 172 && (16...31).contains(octets[1]))
-      || (octets[0] == 100 && (64...127).contains(octets[1]))
+    if String(cString: item.ifa_name).hasPrefix("utun"),
+      octets[0] == 100, (64...127).contains(octets[1])
     {
       candidates.append((String(cString: item.ifa_name), ip))
     }
   }
-  return candidates.first { $0.0 == "en0" }?.1 ?? candidates.first { $0.0.hasPrefix("en") }?.1
-    ?? candidates.first?.1
+  return candidates.count == 1 ? candidates.first?.1 : nil
 }
 func makeCode(_ invitation: String) -> NSImage? {
   guard let f = CIFilter(name: "CIQRCodeGenerator") else { return nil }
@@ -51,9 +47,10 @@ func makeCode(_ invitation: String) -> NSImage? {
   @Published var verifyingPhone = false
   @Published var phoneDigits = ""
   private var submitted = false
+  private var pendingApproval: Data?
   @Published var recovering = false
   private var activeSession: NSObjectProtocol?
-  @Published var privateMode = false
+  @Published var phoneIP = ""
   @Published var screenOK = false
   @Published var accessOK = false
   private var permissionWait: Task<Void, Never>?
@@ -61,7 +58,6 @@ func makeCode(_ invitation: String) -> NSImage? {
   @Published var cameraOn = false
   @Published var ended = false
   @Published var viewOnly = false
-  private var rotate: Task<Void, Never>?
   let preview = PhoneCamera()
   var popoverOpen = false
   @Published var menuHeight: CGFloat = 650
@@ -87,7 +83,7 @@ func makeCode(_ invitation: String) -> NSImage? {
   @Published var voice = false
   @Published var level = 0
   @Published var delay = ""
-  @Published var address = privateAddress() ?? "No private network"
+  @Published var address = privateAddress() ?? "Tailscale unavailable"
   @Published var peer = Host.current().localizedName ?? "This Mac"
   @Published var notice = ""
   @Published var driver = Inputs.cable != nil
@@ -122,7 +118,7 @@ func makeCode(_ invitation: String) -> NSImage? {
     {
       notice = ""
     }
-    if !running && !browser { address = privateAddress() ?? "No private network" }
+    if !running && !browser { address = privateAddress() ?? "Tailscale unavailable" }
   }
   func openSkydiveSetup() {
     if let chat = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.openai.codex")
@@ -139,55 +135,35 @@ func makeCode(_ invitation: String) -> NSImage? {
     if skydiveOK && driver && (accessOK || !autoListen) { viewOnly = false }
     if child == nil {
       ended = false
-      startPocket()
     }
   }
   var canApprove: Bool {
-    pocket && popoverOpen && verifyingPhone && !connected && !submitted
+    (running || pocket) && popoverOpen && verifyingPhone && !connected && !submitted
       && phoneDigits.utf8.count == 6 && phoneDigits.utf8.allSatisfy { (48...57).contains($0) }
   }
   func approvePhone() {
-    guard canApprove, let input else { return }
-    let answer = Data("allow \(phoneDigits)\n".utf8)
+    guard canApprove, input != nil else { return }
+    pendingApproval = Data("allow \(phoneDigits)\n".utf8)
     phoneDigits = ""
     submitted = true
     verifyingPhone = false
-    do { try input.fileHandleForWriting.write(contentsOf: answer) }
-    catch { stop() }
+    closePopover?()
   }
   func dismissed() {
     popoverOpen = false
-    if pocket && !connected { stop() }
+    // Do not release the first frame until the QR and approval panel are gone.
+    if let answer = pendingApproval {
+      pendingApproval = nil
+      guard submitted, running, let input else { stop(); return }
+      do { try input.fileHandleForWriting.write(contentsOf: answer) }
+      catch { stop() }
+    } else if (pocket || running || verifyingPhone) && !connected && !submitted {
+      stop()
+    }
   }
   func continueWithoutVoice() {
     guard child == nil, !installingMic else { return }
     viewOnly = true
-    if screenOK { startPocket() }
-  }
-  func startPocket() {
-    guard popoverOpen, !privateMode, !running, !browser, !connected, !installingMic else { return }
-    if pocket { stop() }
-    guard readyForQR, child == nil else { return }
-    cancelPermissionWait()
-    notice = ""
-    ended = false
-    pocket = true
-    // Enumerate all active displays, with the main display first. Never accept
-    // an arbitrary Core Graphics display ID from the network.
-    let first = CGMainDisplayID()
-    let ids = NSScreen.screens.compactMap {
-      ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
-    }
-    let all = [first] + ids.filter { $0 != first }
-    offeredDisplays = all.count
-    let flags = ["-panel", "-pocket", "-displays", all.map { String($0) }.joined(separator: ",")]
-    let sync = autoListen && !viewOnly ? ["-sync-voice"] : []
-    launch(flags + (testMode ? ["-demo"] : []) + (viewOnly ? ["-no-voice"] : []) + sync)
-  }
-  func privateSharing(_ active: Bool) {
-    if pocket && !connected { stop() }
-    privateMode = active
-    if !active { startPocket() }
   }
   func installDriver() {
     // Local consent only. No launch, web URL or remote message calls this action.
@@ -204,10 +180,8 @@ func makeCode(_ invitation: String) -> NSImage? {
       if !popoverOpen && !driver && result != .cancelled { showSetup?() }
     }
   }
-  func openPocketdive() {
-    NSWorkspace.shared.open(pocketdiveSite)
-  }
   func connectBrowser(_ url: URL) {
+    guard testMode else { return }
     guard let u = URLComponents(url: url, resolvingAgainstBaseURL: false),
       u.scheme == "pocketdive-voice", u.host == "connect", u.path == "/",
       u.user == nil, u.password == nil, u.port == nil, u.query == nil,
@@ -301,12 +275,11 @@ func makeCode(_ invitation: String) -> NSImage? {
     updateIcon?()
   }
   func stop() {
-    rotate?.cancel()
-    rotate = nil
     pairing = false
     verifyingPhone = false
     phoneDigits = ""
     submitted = false
+    pendingApproval = nil
     let graceful = pocket && connected
     pocket = false
     let p = child
@@ -337,11 +310,16 @@ func makeCode(_ invitation: String) -> NSImage? {
     }
     guard child == nil else { return }
     guard let ip = testMode ? "127.0.0.1" : privateAddress() else {
-      notice = "Connect to a private network and try again."
+      notice = "Connect Tailscale and check for a single Tailscale tunnel."
+      return
+    }
+    guard testMode || (readyForQR && popoverOpen && !phoneIP.isEmpty) else {
+      notice = "Enter your iPhone’s Tailscale IPv4 address."
       return
     }
     address = ip
-    launch(testMode ? ["-panel", "-demo"] : ["-panel", "-ip", ip])
+    let flags = ["-panel", "-ip", ip, "-phone", phoneIP] + (viewOnly ? ["-no-voice"] : [])
+    launch(testMode ? ["-panel", "-demo"] : flags)
   }
   private func launch(_ arguments: [String], key: String? = nil) {
     let p = Process()
@@ -349,11 +327,6 @@ func makeCode(_ invitation: String) -> NSImage? {
     let control = Pipe()
     p.executableURL = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/pocketdive-host")
     p.arguments = arguments
-    if arguments.contains("-pocket"), !testMode, let access = TurnAccess.access {
-      var environment = ProcessInfo.processInfo.environment
-      environment["POCKETDIVE_TURN_ACCESS"] = access
-      p.environment = environment
-    }
     p.standardOutput = pipe
     p.standardInput = control
     p.standardError = FileHandle.nullDevice
@@ -374,7 +347,7 @@ func makeCode(_ invitation: String) -> NSImage? {
         self.stop()
         if web { return }
         self.notice =
-          "Couldn’t run the host. Stop any Terminal copy of Pocketdive and check Keychain access, then turn sharing on again."
+          "Sharing stopped. Check Tailscale on both devices, the iPhone address and Keychain access."
       }
     }
     do {
@@ -410,21 +383,13 @@ func makeCode(_ invitation: String) -> NSImage? {
     let value = String(parts[1])
     switch parts[0] {
     case "pocket":
-      guard pocket, popoverOpen else { return }
-      // A mismatched helper must never send the phone to a different website.
-      guard value.hasPrefix(pocketdiveSite.absoluteString + "/#pocket="), let code = makeCode(value) else {
-        stop()
-        notice = "Couldn’t create a Pocketdive code. Reopen the app and try again."
-        return
-      }
-      qr = code
-      rotate = Task { [weak self] in
-        try? await Task.sleep(for: .seconds(105))
-        guard !Task.isCancelled, let self, self.pocket, !self.connected, !self.pairing else { return }
-        self.startPocket()
-      }
+      stop()
+      notice = "Browser pairing is disabled in Tailnet Edition."
+    case "denied":
+      stop()
+      notice = "Pairing failed or expired. Start sharing again."
     case "verify":
-      guard pocket, popoverOpen, !connected, !submitted, !verifyingPhone, value == "phone"
+      guard running || pocket, popoverOpen, !connected, !submitted, !verifyingPhone, value == "phone"
       else { stop(); return }
       qr = nil
       pairing = true
@@ -444,7 +409,7 @@ func makeCode(_ invitation: String) -> NSImage? {
     case "pairing":
       if pocket { pairing = true; qr = nil }
     case "photo":
-      guard pocket, connected else { return }
+      guard (running || pocket), connected else { return }
       if value == "-" {
         preview.hide()
         cameraOn = false
@@ -456,6 +421,7 @@ func makeCode(_ invitation: String) -> NSImage? {
     case "confirm": confirmBrowser(value)
     case "ready":
       guard !browser else { return }
+      guard testMode || (popoverOpen && value.hasPrefix("TN1:" + address + ":darwin:")) else { stop(); return }
       qr = makeCode(value)
       running = true
       updateIcon?()
@@ -464,15 +430,16 @@ func makeCode(_ invitation: String) -> NSImage? {
       }
     case "session":
       if value == "-" {
+        if running && !testMode { stop(); return }
         if pocket { ended = true }
         clearSession()
       } else {
+        if running && !testMode && !submitted { stop(); return }
         if pocket {
           guard popoverOpen, submitted, value == "pocket" else { stop(); return }
           connected = true
           qr = nil
           pairing = false
-          rotate?.cancel()
           let owner = child
           closePopover?()
           DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
@@ -481,7 +448,7 @@ func makeCode(_ invitation: String) -> NSImage? {
             catch { self.stop() }
           }
         }
-        if !testMode && (pocket || browser) && activeSession == nil {
+        if !testMode && (running || pocket || browser) && activeSession == nil {
           activeSession = ProcessInfo.processInfo.beginActivity(
             options: [.idleSystemSleepDisabled], reason: "Pocketdive phone session")
         }
@@ -551,7 +518,7 @@ func makeCode(_ invitation: String) -> NSImage? {
     permissionWait = Task { @MainActor [weak self] in
       for _ in 0..<120 {
         try? await Task.sleep(for: .seconds(1))
-        guard !Task.isCancelled, let self, child == nil, !privateMode, !installingMic else { return }
+        guard !Task.isCancelled, let self, child == nil, !installingMic else { return }
         guard access ? AXIsProcessTrusted() : CGPreflightScreenCaptureAccess() else { continue }
         if popoverOpen {
           opened()
@@ -563,7 +530,7 @@ func makeCode(_ invitation: String) -> NSImage? {
     }
   }
   func checkSetup() {
-    guard !testMode, popoverOpen, child == nil, !installingMic, !privateMode, permissionWait == nil else { return }
+    guard !testMode, popoverOpen, child == nil, !installingMic, permissionWait == nil else { return }
     if !skydiveOK && !viewOnly {
       if !NSRunningApplication.runningApplications(withBundleIdentifier: "com.openai.sky.dive").isEmpty { opened() }
     } else if !screenOK {

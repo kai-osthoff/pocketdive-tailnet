@@ -56,7 +56,7 @@ struct Home: View {
     }.buttonStyle(.plain).tint(ocean)
       .onChange(of: phase) {
         privacy = phase != .active
-        if phase != .active { link.mute() }
+        if phase != .active { link.stopCamera(); link.mute() }
         if phase == .background { link.close() }
       }
       .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification))
@@ -105,7 +105,7 @@ struct Home: View {
         Button("Enter manually") { scan = false }
       } else {
         Text(
-          "On your Mac, choose iPhone app in Pocketdive, enable Private sharing, then choose Pair iPhone app. Use the same Wi-Fi or a private VPN."
+          "Connect Tailscale on both devices. Enter this iPhone’s Tailscale IPv4 on the Mac, enable Sharing and select Pair iPhone app."
         )
         .foregroundStyle(.secondary)
         if DataScannerViewController.isSupported {
@@ -125,7 +125,7 @@ struct Home: View {
               .padding().background(panel, in: .capsule)
           }
         }
-        SecureField("Paste R1 invitation", text: $code).autocorrectionDisabled()
+        SecureField("Paste TN1 invitation", text: $code).autocorrectionDisabled()
           .textInputAutocapitalization(.never).padding().background(
             panel, in: .rect(cornerRadius: 14))
         if let p = Peer(code) {
@@ -140,7 +140,7 @@ struct Home: View {
             ).foregroundStyle(ink)
           }
         } else if !code.isEmpty {
-          Text("Use a private R1 invitation here. For a browser QR, scan it with your iPhone camera and open Safari.").foregroundStyle(.orange)
+          Text("Scan a Tailnet Edition invitation from your Mac.").foregroundStyle(.orange)
         }
         Spacer()
       }
@@ -153,7 +153,7 @@ struct Home: View {
         LinearGradient(colors: [ink.opacity(0.55), .clear], startPoint: .leading, endPoint: .trailing)
         VStack(alignment: .leading, spacing: 5) {
           Text("Pocketdive").font(.system(size: 27, weight: .bold, design: .rounded))
-          Text("Skydive in your pocket.").font(.footnote.weight(.medium))
+          Text("Tailnet Edition").font(.footnote.weight(.medium))
         }.foregroundStyle(.white).padding(18)
       }.aspectRatio(2, contentMode: .fit).clipShape(.rect(cornerRadius: 22))
       HStack {
@@ -176,7 +176,7 @@ struct Home: View {
                 Monitor(i: 1)
               }.padding(.top, 8)
               Text("Connect your first computer").font(.title3.bold())
-              Text("Connect over Wi-Fi or a private VPN to see your computer and talk to it.")
+              Text("Connect through Tailscale to see your computer and talk to it.")
                 .foregroundStyle(.secondary).multilineTextAlignment(.center).padding(
                   .horizontal, 14)
             }.padding(.bottom, 20)
@@ -209,7 +209,7 @@ struct Home: View {
           }
         }.padding(.top, 12)
       }
-      Label("Private network · iPhone app", systemImage: "lock.fill").font(.footnote).foregroundStyle(
+      Label("Tailscale · iPhone app", systemImage: "lock.fill").font(.footnote).foregroundStyle(
         .secondary
       ).frame(maxWidth: .infinity).padding()
     }.padding(.horizontal, 20).padding(.top, 10)
@@ -223,6 +223,11 @@ struct Home: View {
         Color.black
         if let frame = link.image {
           RemoteCanvas(frame: frame).id(p.id)
+        } else if !link.digits.isEmpty {
+          VStack(spacing: 12) {
+            Text("Enter this code on your Mac")
+            Text(link.digits).font(.system(size: 44, weight: .bold, design: .monospaced))
+          }.foregroundStyle(.white)
         } else {
           ProgressView().tint(.white)
         }
@@ -235,6 +240,15 @@ struct Home: View {
               .overlay(Circle().stroke(.white.opacity(0.28)))
           }.accessibilityLabel("Close")
           Spacer()
+          Button {
+            Task { await link.toggleCamera() }
+          } label: {
+            Image(systemName: link.cameraOn ? "video.fill" : "video.slash")
+              .font(.title2).frame(width: 56, height: 56)
+              .foregroundStyle(link.cameraOn ? ink : Color.white)
+              .background(link.cameraOn ? Color.mint : Color.black.opacity(0.72), in: Circle())
+          }.accessibilityLabel(link.cameraOn ? "Stop camera" : "Share rear camera")
+            .disabled(link.image == nil)
           Button {
             Task { await link.toggle() }
           } label: {
