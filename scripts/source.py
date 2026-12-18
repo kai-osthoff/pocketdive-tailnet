@@ -34,6 +34,8 @@ PRIVATE_NAMES = {
     "pocketdive-host",
 }
 PRIVATE_SUFFIXES = (
+    ".conf",
+    ".wg",
     ".app",
     ".cer",
     ".crt",
@@ -67,6 +69,7 @@ PRIVATE_SUFFIXES = (
 SENSITIVE = {
     "pairing link": rb"(?:#|%23)(?:pocket|join)(?:=|%3d)[a-z0-9_-]{40,}",
     "native invitation": rb"\b(?:R1|TN1):(?:[0-9]{1,3}\.){3}[0-9]{1,3}:(?:darwin|windows):",
+    "WireGuard secret": rb"(?im)^\s*(?:PrivateKey|PresharedKey)\s*=\s*[a-z0-9+/]{43}=",
     "private key": rb"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----",
     "TURN credential": (
         rb"\b(?:TURN_KEY_ID|TURN_KEY_API_TOKEN|TURN_HOST_HASHES|POCKETDIVE_TURN_ACCESS)"

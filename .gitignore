@@ -51,3 +51,8 @@ __pycache__/
 
 # Mac downloads exist only in a separately prepared web staging tree.
 /Web/downloads/
+
+# User-supplied VPN profiles and provisioning material
+*.conf
+*.mobileprovision
+*.wg

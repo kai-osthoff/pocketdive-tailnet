@@ -25,11 +25,19 @@ swift "$tmp/icon.swift" "$tmp/Pocketdive.iconset"
 iconutil -c icns "$tmp/Pocketdive.iconset" -o "$c/Resources/Pocketdive.icns"
 bash build-host.sh "$c/Helpers/pocketdive-host"
 target=$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' Info.plist)
-swiftc -O -target "arm64-apple-macos$target" *.swift -o "$c/MacOS/Pocketdive"
+if [[ "${POCKETDIVE_APP_VPN:-0}" == 1 ]]; then
+  bash ../AppVPN/embed.sh "$tmp" "$c" "$signer"
+  swiftc -D APP_VPN -O -target "arm64-apple-macos$target" *.swift -o "$c/MacOS/Pocketdive"
+else
+  swiftc -O -target "arm64-apple-macos$target" *.swift -o "$c/MacOS/Pocketdive"
+fi
 bash verify-target.sh "$c/MacOS/Pocketdive" "$c/Helpers/pocketdive-host"
 sign_flags=(--timestamp=none)
 if [[ "$signer" != "-" ]]; then sign_flags=(--timestamp --options runtime); fi
 codesign --force --sign "$signer" "${sign_flags[@]}" --identifier local.pocketdive.mac.helper "$c/Helpers/pocketdive-host"
+if [[ "${POCKETDIVE_APP_VPN:-0}" == 1 ]]; then
+  sign_flags+=(--entitlements "$tmp/host.entitlements")
+fi
 codesign --force --sign "$signer" "${sign_flags[@]}" "$app"
 codesign --verify --deep --strict "$app"
 # File providers may attach FinderInfo to loose app bundles in synced folders.
