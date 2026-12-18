@@ -25,17 +25,11 @@ import SwiftUI
     guard sample.readyForQR == !sample.autoListen else { return false }
     sample.accessOK = true
     guard sample.readyForQR, MenuMark.image().isTemplate, MenuMark.image().isValid else { return false }
-    sample.pocket = true
     sample.popoverOpen = true
-    let testKey = String(repeating: "A", count: 43)
-    sample.event("pocket https://example.org/#pocket=" + testKey)
+    sample.event("pocket disabled")
     guard sample.qr == nil, !sample.pocket else { return false }
-    sample.pocket = true
-    sample.event("pocket https://pocketdive.ai/#pocket=" + testKey)
-    guard sample.qr != nil else { return false }
-    sample.event("session pocket")
-    guard !sample.connected, !sample.pocket else { return false }
-    sample.pocket = true
+    sample.event("ready synthetic")
+    guard sample.running, sample.qr != nil else { return false }
     sample.event("verify phone")
     guard sample.verifyingPhone, !sample.canApprove else { return false }
     for invalid in ["1", "00000", "a12345", "1234567", "１２３４５６"] {

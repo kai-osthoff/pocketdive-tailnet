@@ -66,7 +66,7 @@ PRIVATE_SUFFIXES = (
 # echo the matching bytes or the filename, which could itself be an invite.
 SENSITIVE = {
     "pairing link": rb"(?:#|%23)(?:pocket|join)(?:=|%3d)[a-z0-9_-]{40,}",
-    "native invitation": rb"\bR1:(?:[0-9]{1,3}\.){3}[0-9]{1,3}:(?:darwin|windows):",
+    "native invitation": rb"\b(?:R1|TN1):(?:[0-9]{1,3}\.){3}[0-9]{1,3}:(?:darwin|windows):",
     "private key": rb"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----",
     "TURN credential": (
         rb"\b(?:TURN_KEY_ID|TURN_KEY_API_TOKEN|TURN_HOST_HASHES|POCKETDIVE_TURN_ACCESS)"

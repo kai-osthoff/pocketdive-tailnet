@@ -37,6 +37,7 @@ class SourceTests(unittest.TestCase):
             b"#pocket=",
             b"#join=",
             b"%23join%3D",
+            b"TN1:" + b"100.64.0.1:darwin:",
             b"R1:" + b"127.0.0.1:darwin:",
             b"TURN_HOST_HASHES=",
             b'"TURN_KEY_API_TOKEN": "',

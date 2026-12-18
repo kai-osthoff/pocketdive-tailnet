@@ -1,3 +1,5 @@
+> **Tailnet Edition** — This document describes the upstream project. Use [README.md](README.md) for this edition’s installation, security boundaries and tests.
+
 # Pocketdive 0.5.3 · Developer handoff
 
 Start with the [Mac menu](README.md). The phone browser handles viewing, the camera and the microphone on iPhone. The menu app owns the WebRTC session, display list, floating camera and voice routing. The native iPhone viewer is optional. [Connection paths](ARCHITECTURE.md) explains the differences.

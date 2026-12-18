@@ -1,3 +1,5 @@
+> **Tailnet Edition** — This document describes the upstream project. Use [README.md](README.md) for this edition’s installation, security boundaries and tests.
+
 # What Pocketdive shares
 
 Pair your own devices in person. Keep the QR code private. Only type digits you can see on the phone in your hand. Anyone you approve can see what you share, including notifications and passwords that appear on screen. Voice commands can cause Skydive to take actions using accounts already signed in on your Mac.

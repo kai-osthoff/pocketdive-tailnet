@@ -1,3 +1,5 @@
+> **Tailnet Edition** — This document describes the upstream project. Use [README.md](README.md) for this edition’s installation, security boundaries and tests.
+
 # Release checklist
 
 ## Prepare source for review
