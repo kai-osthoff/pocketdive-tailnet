@@ -5,7 +5,7 @@ on:
   push:
     branches: [app-vpn]
   pull_request:
-    branches: [main, tailnet-iphone]
+    branches: [main]
     paths:
       - 'AppVPN/**'
       - 'Mac/**'
@@ -30,4 +30,17 @@ jobs:
         with:
           go-version-file: AppVPN/Engine/go.mod
           cache: false
-      - run: bash AppVPN/verify-apple.sh
+      - name: Verify native apps and extension
+        shell: bash
+        run: |
+          set -o pipefail
+          bash AppVPN/verify-apple.sh 2>&1 | tee "$RUNNER_TEMP/verify.log" || {
+            python3 - "$RUNNER_TEMP/verify.log" <<'PYTHON'
+          import sys
+          lines = open(sys.argv[1], errors="replace").read().splitlines()
+          errors = [line for line in lines if "error:" in line.lower() or "FAIL" in line or "undefined symbol" in line.lower()]
+          for msg in (errors or lines[-5:])[:12]:
+              print("::error::" + msg[:800].replace("%", "%25"))
+          PYTHON
+            exit 1
+          }
