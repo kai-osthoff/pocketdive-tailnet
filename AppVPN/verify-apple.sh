@@ -8,6 +8,8 @@ for sdk in macosx iphoneos; do xcrun --sdk "$sdk" --show-sdk-path >/dev/null; do
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 echo "1/4  Source and synthetic profile checks"
+for script in AppVPN/*.sh; do bash -n "$script"; done
+sed -n '/^on run argv$/,/^end run$/p' AppVPN/setup-signed.sh | osacompile -o "$out/chooser.scpt" -
 python3 -m unittest discover -s scripts
 python3 -m unittest discover -s AppVPN
 for file in Info.plist Mac/Info.plist AppVPN/Provider/Info.plist; do plutil -lint "$file"; done

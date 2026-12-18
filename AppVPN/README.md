@@ -24,7 +24,25 @@ Im [Apple Developer Portal](https://developer.apple.com/account/resources/identi
 | Menü-App | System Extension Install und Network Extensions mit App Proxy als System Extension |
 | Erweiterung | Network Extensions mit App Proxy als System Extension |
 
-Für beide IDs jeweils ein **Developer ID**-Provisioning-Profil herunterladen. Der Eintrag für Network Extensions muss `app-proxy-provider-systemextension` erlauben. Die lokale Developer-ID-Application-Identität braucht den dazugehörigen privaten Schlüssel im Schlüsselbund. Alle Pfade außerhalb des Repositorys halten. Den eigenen Zertifikatsnamen lokal mit `security find-identity -v -p codesigning` ablesen.
+Für beide IDs jeweils ein **Developer ID**-Provisioning-Profil herunterladen. Der Eintrag für Network Extensions muss `app-proxy-provider-systemextension` erlauben. Die lokale Developer-ID-Application-Identität braucht den dazugehörigen privaten Schlüssel im Schlüsselbund. Alle Pfade außerhalb des Repositorys halten.
+
+### Profile mit Dateiauswahl prüfen und bauen
+
+Im Projektordner zunächst die beiden Profile über die lokale Dateiauswahl prüfen. Zuerst das Profil der Menü-App und dann das der Erweiterung wählen. Das Skript sucht eine eindeutige Developer-ID-Identität, die in beiden Profilen enthalten ist. Es liest keinen privaten Schlüssel aus. Die Prüfung kann die Go-Toolchain herunterladen.
+
+```bash
+bash AppVPN/setup-signed.sh --check-only
+```
+
+Für den signierten Build den folgenden Befehl ausführen und die beiden Profile erneut wählen. Das Skript startet den lokalen Selbsttest. Es installiert weder die App noch die Erweiterung und aktiviert kein VPN.
+
+```bash
+bash AppVPN/setup-signed.sh
+```
+
+### Alternative mit expliziten Pfaden
+
+Den eigenen Zertifikatsnamen lokal mit `security find-identity -v -p codesigning` ablesen.
 
 ```bash
 export APPVPN_APP_PROFILE="$HOME/Profiles/Pocketdive.provisionprofile"

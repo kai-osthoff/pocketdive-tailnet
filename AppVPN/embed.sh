@@ -21,4 +21,4 @@ bash compile.sh "$out"
 python3 notices.py > "$contents/Resources/AppVPN-licenses.txt"
 cp "$out/AppVPN" "$ext/MacOS/"
 codesign --force --timestamp --options runtime --sign "$signer" \
-  --entitlements "$out/extension.entitlements" "$ext/.."
+  --entitlements "$out/extension.entitlements" "${ext%/Contents}"
